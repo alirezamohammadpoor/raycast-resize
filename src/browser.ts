@@ -6,12 +6,18 @@ export interface Browser {
   app: string;
   /** Short name for HUDs and errors. */
   label: string;
+  /**
+   * How to measure and resize: the browser's own AppleScript (bounds + execute
+   * javascript), or macOS Accessibility when the browser's dictionary can't.
+   */
+  driver: "applescript" | "accessibility";
 }
 
-// Chromium browsers that expose Chrome's AppleScript suite (`bounds`, `execute javascript`).
+// Supported Chromium browsers.
 const BROWSERS: Record<string, Browser> = {
-  chrome: { app: "Google Chrome", label: "Chrome" },
-  dia: { app: "Dia", label: "Dia" },
+  chrome: { app: "Google Chrome", label: "Chrome", driver: "applescript" },
+  // Dia has no `bounds` in its dictionary and runs JS only behind a launch flag.
+  dia: { app: "Dia", label: "Dia", driver: "accessibility" },
 };
 
 const BY_BUNDLE_ID: Record<string, Browser> = {
