@@ -327,8 +327,6 @@
     "lint": "ray lint",
     "fix-lint": "ray lint --fix",
     "typecheck": "tsc --noEmit",
-    "simulate": "bun scripts/simulate-cycle-devtools.ts",
-    "lockfile:npm": "npm install --package-lock-only --ignore-scripts --no-audit --no-fund",
-    "publish": "npx @raycast/api@latest publish"
+    "simulate": "bun scripts/simulate-cycle-devtools.ts"
   }
 }
