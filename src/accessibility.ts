@@ -58,10 +58,12 @@ function pageWindow() {
   if (!found) return "ERR:NO_WINDOW";
   ${
     target
-      ? `// Position, size, position again: macOS may nudge the origin when the size changes.
-  found.w.position = [${target.x}, ${target.y}];
-  found.w.size = [${target.w}, ${target.h}];
-  found.w.position = [${target.x}, ${target.y}];
+      ? `// Each AX set is a visible window step, so only touch what differs. Size
+  // first; macOS may nudge the origin when the size changes, so check it after.
+  const sz = found.w.size();
+  if (sz[0] !== ${target.w} || sz[1] !== ${target.h}) found.w.size = [${target.w}, ${target.h}];
+  const pos = found.w.position();
+  if (pos[0] !== ${target.x} || pos[1] !== ${target.y}) found.w.position = [${target.x}, ${target.y}];
   // The page relayouts after the window resizes; wait until its size settles so
   // the correction step doesn't work from a stale viewport.
   let last = found.web.size();
