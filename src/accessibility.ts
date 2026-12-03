@@ -59,7 +59,15 @@ function pageWindow() {
   found.w.position = [${target.x}, ${target.y}];
   found.w.size = [${target.w}, ${target.h}];
   found.w.position = [${target.x}, ${target.y}];
-  delay(0.05);`
+  // The page relayouts after the window resizes; wait until its size settles so
+  // the correction step doesn't work from a stale viewport.
+  let last = found.web.size();
+  for (let i = 0; i < 20; i++) {
+    delay(0.05);
+    const now = found.web.size();
+    if (now[0] === last[0] && now[1] === last[1] && i > 0) break;
+    last = now;
+  }`
       : ""
   }
   const [x, y] = found.w.position();
