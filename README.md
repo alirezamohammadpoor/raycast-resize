@@ -10,9 +10,9 @@ Phone/iPad HUDs say "geometry only" (touch, DPR 3, `dvh`, safe areas still need 
 2. Chrome → **View → Developer → Allow JavaScript from Apple Events** (one-time; needed to measure the viewport).
 3. First resize prompts macOS to allow Raycast to control Chrome — accept.
 
-### Using Dia
+### Which browser
 
-Set **Browser** to Dia in extension preferences (⌘⇧, on any command). Everything else works the same: enable **View → Developer → Allow JavaScript from Apple Events** in Dia, and accept the prompt to let Raycast control Dia.
+The extension drives your macOS default browser when it's Chrome or Dia. To use another one than your default, set **Browser** in extension preferences (⌘⇧, on any command). Dia needs no setting: its AppleScript can't resize windows or run page JavaScript, so the extension measures and resizes Dia through macOS Accessibility instead (Raycast needs Accessibility permission). Dia's zoom level can't be read that way, so keep it at 100% (⌘0).
 
 ## Permissions & how it works
 

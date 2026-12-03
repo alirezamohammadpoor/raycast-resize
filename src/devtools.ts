@@ -49,9 +49,9 @@ tell application "System Events"
 	keystroke "i" using {command down, option down}
 end tell`;
 
-async function devToolsState(): Promise<DevToolsState> {
+async function devToolsState(app: string): Promise<DevToolsState> {
   try {
-    const out = (await runAppleScript(stateScript(getBrowser().app))).trim();
+    const out = (await runAppleScript(stateScript(app))).trim();
     return out === "open" || out === "closed" ? out : "unknown";
   } catch {
     return "unknown";
@@ -59,16 +59,16 @@ async function devToolsState(): Promise<DevToolsState> {
 }
 
 export async function openDeviceMode(deviceName: string, viewport?: { w: number; h: number }): Promise<void> {
-  const { label } = getBrowser();
   let previousBounds: { x1: number; y1: number; x2: number; y2: number } | undefined;
 
   try {
     await closeMainWindow();
+    const { app, label } = await getBrowser();
 
     // A remembered flag can be stale (DevTools closed by hand), so drop it and
     // re-derive everything from the real menu state.
     await LocalStorage.removeItem(DT_HANDOFF_KEY);
-    const before = await devToolsState();
+    const before = await devToolsState(app);
     if (before === "unknown") {
       throw new Error(`Couldn't read ${label}'s Developer Tools state — check Raycast's Accessibility permission`);
     }
@@ -76,7 +76,7 @@ export async function openDeviceMode(deviceName: string, viewport?: { w: number;
     let openedByUs = false;
     if (before === "closed") {
       await runAppleScript(OPEN_KEYS);
-      if ((await devToolsState()) !== "open") {
+      if ((await devToolsState(app)) !== "open") {
         throw new Error(`${label} DevTools didn't open`);
       }
       openedByUs = true;
@@ -125,7 +125,13 @@ export async function closeDeviceModeIfNeeded(): Promise<void> {
   const active = (await LocalStorage.getItem<string>(DT_HANDOFF_KEY)) === "1";
   if (!active) return;
   await LocalStorage.removeItem(DT_HANDOFF_KEY);
-  if ((await devToolsState()) !== "open") return;
+  let app: string;
+  try {
+    app = (await getBrowser()).app;
+  } catch {
+    return;
+  }
+  if ((await devToolsState(app)) !== "open") return;
   try {
     await runAppleScript(TOGGLE_DEVTOOLS_KEYS);
   } catch {

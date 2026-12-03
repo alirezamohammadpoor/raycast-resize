@@ -1,8 +1,7 @@
 import { getPreferenceValues, showHUD } from "@raycast/api";
 import { showFailureToast } from "@raycast/utils";
-import { measure, setBounds } from "./chrome";
+import { measure, resizeAndMeasure } from "./chrome";
 import { closeDeviceModeIfNeeded, openDeviceMode } from "./devtools";
-import { getBrowser } from "./browser";
 import { Preset } from "./types";
 
 export type ApplyResult =
@@ -23,8 +22,8 @@ export async function applyPreset(p: Preset): Promise<ApplyResult> {
   // single correction step below would land on the wrong viewport. Measured from
   // points ÷ CSS-px (see Measurement.zoom) so it catches 150%/200%/50% too, which
   // devicePixelRatio alone cannot (those are integer DPRs indistinguishable from 100%).
-  if (Math.abs(m1.zoom - 1) > 0.01) {
-    throw new Error(`${getBrowser().label} zoom is ${Math.round(m1.zoom * 100)}%, not 100% — press ⌘0 and retry`);
+  if (m1.zoom !== null && Math.abs(m1.zoom - 1) > 0.01) {
+    throw new Error(`${m1.browser.label} zoom is ${Math.round(m1.zoom * 100)}%, not 100% — press ⌘0 and retry`);
   }
 
   const chromeW = m1.bounds.x2 - m1.bounds.x1 - m1.inner.w;
@@ -40,14 +39,19 @@ export async function applyPreset(p: Preset): Promise<ApplyResult> {
   const x1 = clampPos(m1.bounds.x1, m1.avail.left, m1.avail.left + m1.avail.w - outerW);
   const y1 = clampPos(m1.bounds.y1, m1.avail.top, m1.avail.top + m1.avail.h - outerH);
 
-  await setBounds(x1, y1, x1 + outerW, y1 + outerH);
-
-  let m2 = await measure();
-  if (!clamped && (m2.inner.w !== p.viewport.w || m2.inner.h !== p.viewport.h)) {
+  let m2 = await resizeAndMeasure(x1, y1, x1 + outerW, y1 + outerH);
+  // Correct for chrome that changes with width (e.g. a sidebar that collapses):
+  // nudge by the remaining error until exact, no progress, or 3 tries.
+  for (let i = 0; i < 3 && !clamped; i++) {
     const dw = p.viewport.w - m2.inner.w;
     const dh = p.viewport.h - m2.inner.h;
-    await setBounds(x1, y1, x1 + outerW + dw, y1 + outerH + dh);
-    m2 = await measure();
+    if (dw === 0 && dh === 0) break;
+    const w = Math.min(m2.bounds.x2 - m2.bounds.x1 + dw, m1.avail.w);
+    const h = Math.min(m2.bounds.y2 - m2.bounds.y1 + dh, m1.avail.h);
+    const next = await resizeAndMeasure(x1, y1, x1 + w, y1 + h);
+    const progressed = next.inner.w !== m2.inner.w || next.inner.h !== m2.inner.h;
+    m2 = next;
+    if (!progressed) break;
   }
 
   return { kind: "resized", achieved: m2.inner, requested: p.viewport, clamped };

@@ -1,6 +1,5 @@
 import { Detail } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
-import { getBrowser } from "./browser";
 import { measure } from "./chrome";
 
 export default function Command() {
@@ -14,16 +13,17 @@ export default function Command() {
   } else {
     const outerW = data.bounds.x2 - data.bounds.x1;
     const outerH = data.bounds.y2 - data.bounds.y1;
-    const zoomPct = Math.round(data.zoom * 100);
-    const zoomOk = Math.abs(data.zoom - 1) <= 0.01;
+    const zoom = data.zoom;
     md = [
-      `# Current ${getBrowser().label} Window`,
+      `# Current ${data.browser.label} Window`,
       "",
       `**Viewport:** ${data.inner.w}×${data.inner.h} CSS px`,
       `**Outer window:** ${outerW}×${outerH} at (${data.bounds.x1}, ${data.bounds.y1})`,
       `**Browser UI delta:** +${outerW - data.inner.w} wide / +${outerH - data.inner.h} tall`,
       `**devicePixelRatio:** ${data.dpr}`,
-      `**Zoom:** ${zoomPct}% ${zoomOk ? "✓" : "— not 100%, press ⌘0"}`,
+      zoom === null
+        ? `**Zoom:** not readable in ${data.browser.label} — keep it at 100% (⌘0)`
+        : `**Zoom:** ${Math.round(zoom * 100)}% ${Math.abs(zoom - 1) <= 0.01 ? "✓" : "— not 100%, press ⌘0"}`,
       `**Display visible frame:** ${data.avail.w}×${data.avail.h} at (${data.avail.left}, ${data.avail.top})`,
     ].join("\n\n");
   }
