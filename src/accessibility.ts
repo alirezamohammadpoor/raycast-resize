@@ -15,16 +15,19 @@ ObjC.import("AppKit");
 const se = Application("System Events");
 const proc = se.processes.byName(${JSON.stringify(app)});
 
-// Largest AXWebArea under el, so a docked DevTools pane isn't mistaken for the page.
-function largestWebArea(el, depth) {
+// The page's viewport element under el: the AXScrollArea that holds an AXWebArea.
+// The web area itself reports the document's layout size, which can be wider
+// than the window, so the scroll area's frame is the real viewport. Largest wins,
+// so a docked DevTools pane isn't mistaken for the page.
+function largestWebArea(el, depth, elIsScroll) {
   let roles;
   try { roles = el.uiElements.role(); } catch (e) { return null; }
   let best = null, bestArea = 0;
   roles.forEach((role, i) => {
     let found = null;
-    if (role === "AXWebArea") found = el.uiElements[i];
+    if (role === "AXWebArea") found = elIsScroll ? el : el.uiElements[i];
     else if (depth < 3 && (role === "AXScrollArea" || role === "AXSplitGroup" || (role === "AXGroup" && depth === 0)))
-      found = largestWebArea(el.uiElements[i], depth + 1);
+      found = largestWebArea(el.uiElements[i], depth + 1, role === "AXScrollArea");
     if (!found) return;
     const s = found.size();
     if (s[0] * s[1] > bestArea) { best = found; bestArea = s[0] * s[1]; }
@@ -37,7 +40,7 @@ function pageWindow() {
   const n = proc.windows.length;
   for (let i = 0; i < n; i++) {
     const w = proc.windows[i];
-    const web = largestWebArea(w, 0);
+    const web = largestWebArea(w, 0, false);
     if (web) return { w, web };
   }
   return null;

@@ -40,10 +40,18 @@ export async function applyPreset(p: Preset): Promise<ApplyResult> {
   const y1 = clampPos(m1.bounds.y1, m1.avail.top, m1.avail.top + m1.avail.h - outerH);
 
   let m2 = await resizeAndMeasure(x1, y1, x1 + outerW, y1 + outerH);
-  if (!clamped && (m2.inner.w !== p.viewport.w || m2.inner.h !== p.viewport.h)) {
+  // Correct for chrome that changes with width (e.g. a sidebar that collapses):
+  // nudge by the remaining error until exact, no progress, or 3 tries.
+  for (let i = 0; i < 3 && !clamped; i++) {
     const dw = p.viewport.w - m2.inner.w;
     const dh = p.viewport.h - m2.inner.h;
-    m2 = await resizeAndMeasure(x1, y1, x1 + outerW + dw, y1 + outerH + dh);
+    if (dw === 0 && dh === 0) break;
+    const w = Math.min(m2.bounds.x2 - m2.bounds.x1 + dw, m1.avail.w);
+    const h = Math.min(m2.bounds.y2 - m2.bounds.y1 + dh, m1.avail.h);
+    const next = await resizeAndMeasure(x1, y1, x1 + w, y1 + h);
+    const progressed = next.inner.w !== m2.inner.w || next.inner.h !== m2.inner.h;
+    m2 = next;
+    if (!progressed) break;
   }
 
   return { kind: "resized", achieved: m2.inner, requested: p.viewport, clamped };
