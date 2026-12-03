@@ -327,6 +327,7 @@
     "lint": "ray lint",
     "fix-lint": "ray lint --fix",
     "typecheck": "tsc --noEmit",
-    "simulate": "bun scripts/simulate-cycle-devtools.ts"
+    "simulate": "bun scripts/simulate-cycle-devtools.ts",
+    "install-local": "bash scripts/install-local.sh"
   }
 }

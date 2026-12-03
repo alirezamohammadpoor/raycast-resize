@@ -6,7 +6,7 @@ Phone/iPad HUDs say "geometry only" (touch, DPR 3, `dvh`, safe areas still need 
 
 ## Setup
 
-1. Install from the Raycast Store.
+1. Install into Raycast: with [Bun](https://bun.sh) installed and Raycast open, run `bun run install-local` in this folder. It builds the extension, imports it into Raycast and stops again, so no dev server keeps running. The extension stays in Raycast afterwards; re-run the command after pulling changes.
 2. Chrome → **View → Developer → Allow JavaScript from Apple Events** (one-time; needed to measure the viewport).
 3. First resize prompts macOS to allow Raycast to control Chrome — accept.
 
