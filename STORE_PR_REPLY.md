@@ -9,6 +9,6 @@ Hi @pernielsentikaer, thanks for the careful review!
 
 **Window Sizer:** the3ash confirmed in #31219 that Chrome-specific behavior and DevTools integration are outside Window Sizer's scope, so they'd prefer to keep them separate.
 
-**Also new:** the extension now follows the macOS default browser when it is Chrome or Dia (both Chromium, sharing Chrome's AppleScript suite), with a **Browser** preference to override it. An unsupported default such as Safari shows an error pointing to that preference.
+**Also new:** the extension now follows the macOS default browser when it is Chrome or Dia, with a **Browser** preference to override it. An unsupported default such as Safari shows an error pointing to that preference. Dia's AppleScript has no window `bounds` and only runs page JavaScript behind a launch flag, so for Dia the extension measures the page's scroll area and moves/sizes the window through Accessibility (System Events) instead. Zoom can't be read there, so the README asks Dia users to keep pages at 100%.
 
 Ready for another look 🙏
