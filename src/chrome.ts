@@ -1,5 +1,5 @@
 import { runAppleScript } from "@raycast/utils";
-import { measureViaAccessibility, setBoundsViaAccessibility } from "./accessibility";
+import { measureViaAccessibility } from "./accessibility";
 import { Browser, getBrowser } from "./browser";
 
 export interface Measurement {
@@ -86,7 +86,18 @@ export async function measure(): Promise<Measurement> {
 
 export async function setBounds(x1: number, y1: number, x2: number, y2: number): Promise<void> {
   const browser = await getBrowser();
-  if (browser.driver === "accessibility") return setBoundsViaAccessibility(browser, x1, y1, x2, y2);
+  if (browser.driver === "accessibility") {
+    await measureViaAccessibility(browser, { x1, y1, x2, y2 });
+    return;
+  }
   const coords = [x1, y1, x2, y2].map(Math.round).join(", ");
   await runAppleScript(`tell application "${browser.app}" to set bounds of front window to {${coords}}`);
+}
+
+/** Resize the window, then measure it — one round trip for Accessibility-driven browsers. */
+export async function resizeAndMeasure(x1: number, y1: number, x2: number, y2: number): Promise<Measurement> {
+  const browser = await getBrowser();
+  if (browser.driver === "accessibility") return measureViaAccessibility(browser, { x1, y1, x2, y2 });
+  await setBounds(x1, y1, x2, y2);
+  return measure();
 }

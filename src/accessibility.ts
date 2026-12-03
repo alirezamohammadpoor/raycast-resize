@@ -7,46 +7,61 @@ import type { Measurement } from "./chrome";
 // JavaScript when launched with a flag, but it exposes the page as an AXWebArea
 // whose size is the viewport in points (= CSS px at 100% zoom).
 //
-// Shared JXA prelude: finds the front window that actually holds a page (skips
-// Settings and other page-less windows) and its largest AXWebArea, so a docked
-// DevTools pane isn't mistaken for the page.
-const prelude = (app: string) => `
+// Every Apple Event to System Events is a round trip, so the script fetches child
+// roles in bulk, only descends into containers that can hold the page, and does
+// resize + re-measure in one osascript run.
+const script = (app: string, target?: { x: number; y: number; w: number; h: number }) => `
 ObjC.import("AppKit");
 const se = Application("System Events");
 const proc = se.processes.byName(${JSON.stringify(app)});
+
+// Largest AXWebArea under el, so a docked DevTools pane isn't mistaken for the page.
 function largestWebArea(el, depth) {
-  if (depth > 3) return null;
-  let kids;
-  try { kids = el.uiElements(); } catch (e) { return null; }
+  let roles;
+  try { roles = el.uiElements.role(); } catch (e) { return null; }
   let best = null, bestArea = 0;
-  for (const c of kids) {
-    let role;
-    try { role = c.role(); } catch (e) { continue; }
+  roles.forEach((role, i) => {
     let found = null;
-    if (role === "AXWebArea") found = c;
-    else if (role === "AXScrollArea" || role === "AXGroup" || role === "AXSplitGroup") found = largestWebArea(c, depth + 1);
-    if (!found) continue;
+    if (role === "AXWebArea") found = el.uiElements[i];
+    else if (depth < 3 && (role === "AXScrollArea" || role === "AXSplitGroup" || (role === "AXGroup" && depth === 0)))
+      found = largestWebArea(el.uiElements[i], depth + 1);
+    if (!found) return;
     const s = found.size();
     if (s[0] * s[1] > bestArea) { best = found; bestArea = s[0] * s[1]; }
-  }
+  });
   return best;
 }
+
+// Front window that holds a page (skips Settings and other page-less windows).
 function pageWindow() {
-  for (const name of ["AXManualAccessibility", "AXEnhancedUserInterface"]) {
-    try { proc.attributes.byName(name).value = true; } catch (e) {}
-  }
-  for (const w of proc.windows()) {
+  const n = proc.windows.length;
+  for (let i = 0; i < n; i++) {
+    const w = proc.windows[i];
     const web = largestWebArea(w, 0);
     if (web) return { w, web };
   }
   return null;
-}`;
+}
 
-const measureScript = (app: string) => `${prelude(app)}
 (() => {
   if (!proc.exists()) return "ERR:NO_WINDOW";
-  const found = pageWindow();
+  let found = pageWindow();
+  if (!found) {
+    // Chromium hides page content from Accessibility until a client asks for it.
+    try { proc.attributes.byName("AXManualAccessibility").value = true; } catch (e) {}
+    delay(0.2);
+    found = pageWindow();
+  }
   if (!found) return "ERR:NO_WINDOW";
+  ${
+    target
+      ? `// Position, size, position again: macOS may nudge the origin when the size changes.
+  found.w.position = [${target.x}, ${target.y}];
+  found.w.size = [${target.w}, ${target.h}];
+  found.w.position = [${target.x}, ${target.y}];
+  delay(0.05);`
+      : ""
+  }
   const [x, y] = found.w.position();
   const [w, h] = found.w.size();
   const [iw, ih] = found.web.size();
@@ -67,21 +82,20 @@ const measureScript = (app: string) => `${prelude(app)}
   });
 })()`;
 
-const setBoundsScript = (app: string, x: number, y: number, w: number, h: number) => `${prelude(app)}
-(() => {
-  const found = pageWindow();
-  if (!found) return "ERR:NO_WINDOW";
-  // Position, size, position again: macOS may nudge the origin when the size changes.
-  found.w.position = [${x}, ${y}];
-  found.w.size = [${w}, ${h}];
-  found.w.position = [${x}, ${y}];
-  return "ok";
-})()`;
-
-export async function measureViaAccessibility(browser: Browser): Promise<Measurement> {
+/** Measure the browser's front page window, optionally resizing it first in the same run. */
+export async function measureViaAccessibility(
+  browser: Browser,
+  target?: { x1: number; y1: number; x2: number; y2: number },
+): Promise<Measurement> {
+  const t = target && {
+    x: Math.round(target.x1),
+    y: Math.round(target.y1),
+    w: Math.round(target.x2 - target.x1),
+    h: Math.round(target.y2 - target.y1),
+  };
   let out: string;
   try {
-    out = (await runAppleScript(measureScript(browser.app), { language: "JavaScript", timeout: 15000 })).trim();
+    out = (await runAppleScript(script(browser.app, t), { language: "JavaScript", timeout: 15000 })).trim();
   } catch (e) {
     throw permissionError(browser, e);
   }
@@ -98,25 +112,6 @@ export async function measureViaAccessibility(browser: Browser): Promise<Measure
     avail: { w: d.aw, h: d.ah, left: d.al, top: d.at },
     browser,
   };
-}
-
-export async function setBoundsViaAccessibility(
-  browser: Browser,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-): Promise<void> {
-  const [x, y, w, h] = [x1, y1, x2 - x1, y2 - y1].map(Math.round);
-  let out: string;
-  try {
-    out = (
-      await runAppleScript(setBoundsScript(browser.app, x, y, w, h), { language: "JavaScript", timeout: 15000 })
-    ).trim();
-  } catch (e) {
-    throw permissionError(browser, e);
-  }
-  if (out === "ERR:NO_WINDOW") throw new Error(`No ${browser.label} window with a page open`);
 }
 
 function permissionError(browser: Browser, e: unknown): Error {

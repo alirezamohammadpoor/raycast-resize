@@ -1,6 +1,6 @@
 import { getPreferenceValues, showHUD } from "@raycast/api";
 import { showFailureToast } from "@raycast/utils";
-import { measure, setBounds } from "./chrome";
+import { measure, resizeAndMeasure } from "./chrome";
 import { closeDeviceModeIfNeeded, openDeviceMode } from "./devtools";
 import { Preset } from "./types";
 
@@ -39,14 +39,11 @@ export async function applyPreset(p: Preset): Promise<ApplyResult> {
   const x1 = clampPos(m1.bounds.x1, m1.avail.left, m1.avail.left + m1.avail.w - outerW);
   const y1 = clampPos(m1.bounds.y1, m1.avail.top, m1.avail.top + m1.avail.h - outerH);
 
-  await setBounds(x1, y1, x1 + outerW, y1 + outerH);
-
-  let m2 = await measure();
+  let m2 = await resizeAndMeasure(x1, y1, x1 + outerW, y1 + outerH);
   if (!clamped && (m2.inner.w !== p.viewport.w || m2.inner.h !== p.viewport.h)) {
     const dw = p.viewport.w - m2.inner.w;
     const dh = p.viewport.h - m2.inner.h;
-    await setBounds(x1, y1, x1 + outerW + dw, y1 + outerH + dh);
-    m2 = await measure();
+    m2 = await resizeAndMeasure(x1, y1, x1 + outerW + dw, y1 + outerH + dh);
   }
 
   return { kind: "resized", achieved: m2.inner, requested: p.viewport, clamped };
