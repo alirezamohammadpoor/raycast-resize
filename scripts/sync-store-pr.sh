@@ -13,6 +13,13 @@ REPLY="$ROOT/STORE_PR_REPLY.md"
 test -f "$PATCH"
 test -f "$REPLY"
 
+# The store repo builds with npm and wants package-lock.json. Local dev uses
+# Bun, so make sure no Bun lockfile leaks into the store patch.
+if grep -qE '^diff --git .*/bun\.lockb?( |$)' "$PATCH"; then
+  echo "error: $PATCH contains a Bun lockfile; the store expects package-lock.json only." >&2
+  exit 1
+fi
+
 if ! command -v gh >/dev/null; then
   echo "error: gh CLI required. Install: brew install gh" >&2
   exit 1
