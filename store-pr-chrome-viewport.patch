@@ -36,7 +36,7 @@ index 639592be9..485071677 100644
  - Guards against silently wrong results: aborts when Chrome zoom is not 100%, clamps presets taller than the display and says so, and distinguishes a disabled Apple Events setting from an internal `chrome://` tab.
 diff --git a/extensions/chrome-viewport/README.md b/extensions/chrome-viewport/README.md
 new file mode 100644
-index 000000000..891c4a488
+index 000000000..f1da7d15b
 --- /dev/null
 +++ b/extensions/chrome-viewport/README.md
 @@ -0,0 +1,45 @@
@@ -54,7 +54,7 @@ index 000000000..891c4a488
 +
 +### Which browser
 +
-+The extension drives your macOS default browser when it's Chrome or Dia. To use another one than your default, set **Browser** in extension preferences (⌘⇧, on any command). Dia works the same as Chrome: enable **View → Developer → Allow JavaScript from Apple Events** in Dia, and accept the prompt to let Raycast control Dia.
++The extension drives your macOS default browser when it's Chrome or Dia. To use another one than your default, set **Browser** in extension preferences (⌘⇧, on any command). Dia needs no setting: its AppleScript can't resize windows or run page JavaScript, so the extension measures and resizes Dia through macOS Accessibility instead (Raycast needs Accessibility permission). Dia's zoom level can't be read that way, so keep it at 100% (⌘0).
 +
 +## Permissions & how it works
 +
@@ -223,6 +223,162 @@ index 3795ad556..b3a9d7034 100644
        "type": "dropdown",
        "required": false,
        "default": "mbp14",
+diff --git a/extensions/chrome-viewport/src/accessibility.ts b/extensions/chrome-viewport/src/accessibility.ts
+new file mode 100644
+index 000000000..41460cd0c
+--- /dev/null
++++ b/extensions/chrome-viewport/src/accessibility.ts
+@@ -0,0 +1,150 @@
++import { runAppleScript } from "@raycast/utils";
++import type { Browser } from "./browser";
++import type { Measurement } from "./chrome";
++
++// Measure and resize through macOS Accessibility (System Events) instead of the
++// browser's own AppleScript. Dia's dictionary has no window `bounds` and only runs
++// JavaScript when launched with a flag, but it exposes the page as an AXWebArea
++// whose size is the viewport in points (= CSS px at 100% zoom).
++//
++// Every Apple Event to System Events is a round trip, so the script fetches child
++// roles in bulk, only descends into containers that can hold the page, and does
++// resize + re-measure in one osascript run.
++const script = (app: string, target?: { x: number; y: number; w: number; h: number }) => `
++ObjC.import("AppKit");
++const se = Application("System Events");
++const proc = se.processes.byName(${JSON.stringify(app)});
++
++// The page's viewport element under el: the AXScrollArea that holds an AXWebArea.
++// The web area itself reports the document's layout size, which can be wider
++// than the window, so the scroll area's frame is the real viewport. Largest wins,
++// so a docked DevTools pane isn't mistaken for the page.
++function largestWebArea(el, depth, elIsScroll) {
++  let roles;
++  try { roles = el.uiElements.role(); } catch (e) { return null; }
++  let best = null, bestArea = 0;
++  roles.forEach((role, i) => {
++    let found = null;
++    if (role === "AXWebArea") found = elIsScroll ? el : el.uiElements[i];
++    else if (depth < 3 && (role === "AXScrollArea" || role === "AXSplitGroup" || (role === "AXGroup" && depth === 0)))
++      found = largestWebArea(el.uiElements[i], depth + 1, role === "AXScrollArea");
++    if (!found) return;
++    const s = found.size();
++    if (s[0] * s[1] > bestArea) { best = found; bestArea = s[0] * s[1]; }
++  });
++  return best;
++}
++
++// Front window that holds a page (skips Settings and other page-less windows).
++function pageWindow() {
++  const n = proc.windows.length;
++  for (let i = 0; i < n; i++) {
++    const w = proc.windows[i];
++    const web = largestWebArea(w, 0, false);
++    if (web) return { w, web };
++  }
++  return null;
++}
++
++(() => {
++  if (!proc.exists()) return "ERR:NO_WINDOW";
++  let found = pageWindow();
++  if (!found) {
++    // Chromium hides page content from Accessibility until a client asks for it.
++    try { proc.attributes.byName("AXManualAccessibility").value = true; } catch (e) {}
++    delay(0.2);
++    found = pageWindow();
++  }
++  if (!found) return "ERR:NO_WINDOW";
++  ${
++    target
++      ? `// Each AX set is a visible window step, so only touch what differs. Move
++  // first so a grow isn't clamped by the screen edge, then size, then re-check
++  // the origin, which macOS may nudge when the size changes.
++  const want = [${target.x}, ${target.y}];
++  const p0 = found.w.position();
++  if (p0[0] !== want[0] || p0[1] !== want[1]) found.w.position = want;
++  const sz = found.w.size();
++  if (sz[0] !== ${target.w} || sz[1] !== ${target.h}) {
++    const before = found.web.size();
++    found.w.size = [${target.w}, ${target.h}];
++    const p1 = found.w.position();
++    if (p1[0] !== want[0] || p1[1] !== want[1]) found.w.position = want;
++    // Chromium updates its accessibility tree after the relayout, so the page
++    // size lags the window. Wait until it has moved off the old value and then
++    // held still for two reads (max ~1s), or the correction works from a stale
++    // size and the window bounces between viewports.
++    let last = before, moved = false, stable = 0;
++    for (let i = 0; i < 20; i++) {
++      delay(0.05);
++      const now = found.web.size();
++      if (now[0] !== before[0] || now[1] !== before[1]) moved = true;
++      stable = now[0] === last[0] && now[1] === last[1] ? stable + 1 : 0;
++      last = now;
++      if (moved && stable >= 2) break;
++    }
++  }`
++      : ""
++  }
++  const [x, y] = found.w.position();
++  const [w, h] = found.w.size();
++  const [iw, ih] = found.web.size();
++  // AppKit screens are bottom-left based; flip to the top-left space System Events uses.
++  const screens = $.NSScreen.screens;
++  const primaryH = screens.objectAtIndex(0).frame.size.height;
++  const cx = x + w / 2, cy = y + h / 2;
++  let pick = screens.objectAtIndex(0);
++  for (let i = 0; i < screens.count; i++) {
++    const s = screens.objectAtIndex(i), f = s.frame;
++    const top = primaryH - (f.origin.y + f.size.height);
++    if (cx >= f.origin.x && cx < f.origin.x + f.size.width && cy >= top && cy < top + f.size.height) pick = s;
++  }
++  const v = pick.visibleFrame;
++  return JSON.stringify({
++    x, y, w, h, iw, ih, dpr: pick.backingScaleFactor,
++    aw: v.size.width, ah: v.size.height, al: v.origin.x, at: primaryH - (v.origin.y + v.size.height),
++  });
++})()`;
++
++/** Measure the browser's front page window, optionally resizing it first in the same run. */
++export async function measureViaAccessibility(
++  browser: Browser,
++  target?: { x1: number; y1: number; x2: number; y2: number },
++): Promise<Measurement> {
++  const t = target && {
++    x: Math.round(target.x1),
++    y: Math.round(target.y1),
++    w: Math.round(target.x2 - target.x1),
++    h: Math.round(target.y2 - target.y1),
++  };
++  let out: string;
++  try {
++    out = (await runAppleScript(script(browser.app, t), { language: "JavaScript", timeout: 15000 })).trim();
++  } catch (e) {
++    throw permissionError(browser, e);
++  }
++  if (out === "ERR:NO_WINDOW") throw new Error(`No ${browser.label} window with a page open`);
++  const d = JSON.parse(out);
++  if ([d.x, d.y, d.w, d.h, d.iw, d.ih].some((n) => !Number.isFinite(n)) || d.iw <= 0) {
++    throw new Error(`Could not parse ${browser.label} measurement: ${out}`);
++  }
++  return {
++    bounds: { x1: d.x, y1: d.y, x2: d.x + d.w, y2: d.y + d.h },
++    inner: { w: Math.round(d.iw), h: Math.round(d.ih) },
++    dpr: d.dpr,
++    zoom: null,
++    avail: { w: d.aw, h: d.ah, left: d.al, top: d.at },
++    browser,
++  };
++}
++
++function permissionError(browser: Browser, e: unknown): Error {
++  const msg = e instanceof Error ? e.message : String(e);
++  // -1743: Automation (Apple Events) to System Events denied; -1719/-25211: no Accessibility.
++  if (msg.includes("-1743")) {
++    return new Error(
++      "Allow Raycast to control System Events: System Settings → Privacy & Security → Automation → Raycast",
++    );
++  }
++  return new Error(`Couldn't read ${browser.label}'s window — Raycast needs Accessibility permission (${msg})`);
++}
 diff --git a/extensions/resize/src/add-custom-preset.tsx b/extensions/chrome-viewport/src/add-custom-preset.tsx
 similarity index 95%
 rename from extensions/resize/src/add-custom-preset.tsx
@@ -258,10 +414,10 @@ index 97ce72a0c..98f567777 100644
      await showHUD(`No preset matching “${props.arguments.preset}”`);
 diff --git a/extensions/chrome-viewport/src/browser.ts b/extensions/chrome-viewport/src/browser.ts
 new file mode 100644
-index 000000000..d8a0c1c70
+index 000000000..c090748e8
 --- /dev/null
 +++ b/extensions/chrome-viewport/src/browser.ts
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,64 @@
 +import { getPreferenceValues } from "@raycast/api";
 +import { runAppleScript } from "@raycast/utils";
 +
@@ -270,12 +426,18 @@ index 000000000..d8a0c1c70
 +  app: string;
 +  /** Short name for HUDs and errors. */
 +  label: string;
++  /**
++   * How to measure and resize: the browser's own AppleScript (bounds + execute
++   * javascript), or macOS Accessibility when the browser's dictionary can't.
++   */
++  driver: "applescript" | "accessibility";
 +}
 +
-+// Chromium browsers that expose Chrome's AppleScript suite (`bounds`, `execute javascript`).
++// Supported Chromium browsers.
 +const BROWSERS: Record<string, Browser> = {
-+  chrome: { app: "Google Chrome", label: "Chrome" },
-+  dia: { app: "Dia", label: "Dia" },
++  chrome: { app: "Google Chrome", label: "Chrome", driver: "applescript" },
++  // Dia has no `bounds` in its dictionary and runs JS only behind a launch flag.
++  dia: { app: "Dia", label: "Dia", driver: "accessibility" },
 +};
 +
 +const BY_BUNDLE_ID: Record<string, Browser> = {
@@ -321,21 +483,26 @@ index 000000000..d8a0c1c70
 +  );
 +}
 diff --git a/extensions/resize/src/chrome.ts b/extensions/chrome-viewport/src/chrome.ts
-similarity index 65%
+similarity index 53%
 rename from extensions/resize/src/chrome.ts
 rename to extensions/chrome-viewport/src/chrome.ts
-index 8f9139993..1e6b126b4 100644
+index 8f9139993..5464f4bc2 100644
 --- a/extensions/resize/src/chrome.ts
 +++ b/extensions/chrome-viewport/src/chrome.ts
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,6 @@
  import { runAppleScript } from "@raycast/utils";
++import { measureViaAccessibility } from "./accessibility";
 +import { Browser, getBrowser } from "./browser";
  
  export interface Measurement {
    bounds: { x1: number; y1: number; x2: number; y2: number };
-@@ -10,12 +11,15 @@ export interface Measurement {
+@@ -8,14 +10,18 @@ export interface Measurement {
+   // CSS px (window.outerWidth). 1.0 at 100% zoom on any display, independent of
+   // Retina backing scale — unlike devicePixelRatio, which is an integer at 150%,
    // 200%, 50% zoom and cannot distinguish those from 100%.
-   zoom: number;
+-  zoom: number;
++  // null when the browser is measured through Accessibility, which can't see zoom.
++  zoom: number | null;
    avail: { w: number; h: number; left: number; top: number };
 +  /** The browser that was measured. */
 +  browser: Browser;
@@ -352,7 +519,7 @@ index 8f9139993..1e6b126b4 100644
  
  // No string literals inside the JS payload — it is embedded in an AppleScript string.
  const MEASURE_JS =
-@@ -23,8 +27,8 @@ const MEASURE_JS =
+@@ -23,8 +29,8 @@ const MEASURE_JS =
    "dpr:window.devicePixelRatio,aw:screen.availWidth,ah:screen.availHeight," +
    "al:screen.availLeft||0,at:screen.availTop||0})";
  
@@ -363,12 +530,13 @@ index 8f9139993..1e6b126b4 100644
  	if (count of windows) is 0 then return "ERR:NO_WINDOW"
  	set theURL to ""
  	try
-@@ -43,28 +47,29 @@ tell application "Google Chrome"
+@@ -43,28 +49,30 @@ tell application "Google Chrome"
  end tell`;
  
  export async function measure(): Promise<Measurement> {
 -  const out = (await runAppleScript(MEASURE_SCRIPT)).trim();
 +  const browser = await getBrowser();
++  if (browser.driver === "accessibility") return measureViaAccessibility(browser);
 +  const { app, label } = browser;
 +  const out = (await runAppleScript(measureScript(app))).trim();
  
@@ -401,7 +569,7 @@ index 8f9139993..1e6b126b4 100644
    }
    return {
      bounds: { x1, y1, x2, y2 },
-@@ -72,12 +77,12 @@ export async function measure(): Promise<Measurement> {
+@@ -72,12 +80,24 @@ export async function measure(): Promise<Measurement> {
      dpr: d.dpr,
      zoom: (x2 - x1) / d.ow,
      avail: { w: d.aw, h: d.ah, left: d.al, top: d.at },
@@ -410,12 +578,24 @@ index 8f9139993..1e6b126b4 100644
  }
  
  export async function setBounds(x1: number, y1: number, x2: number, y2: number): Promise<void> {
++  const browser = await getBrowser();
++  if (browser.driver === "accessibility") {
++    await measureViaAccessibility(browser, { x1, y1, x2, y2 });
++    return;
++  }
    const coords = [x1, y1, x2, y2].map(Math.round).join(", ");
 -  await runAppleScript(
 -    `tell application "Google Chrome" to set bounds of front window to {${coords}}`,
 -  );
-+  const { app } = await getBrowser();
-+  await runAppleScript(`tell application "${app}" to set bounds of front window to {${coords}}`);
++  await runAppleScript(`tell application "${browser.app}" to set bounds of front window to {${coords}}`);
++}
++
++/** Resize the window, then measure it — one round trip for Accessibility-driven browsers. */
++export async function resizeAndMeasure(x1: number, y1: number, x2: number, y2: number): Promise<Measurement> {
++  const browser = await getBrowser();
++  if (browser.driver === "accessibility") return measureViaAccessibility(browser, { x1, y1, x2, y2 });
++  await setBounds(x1, y1, x2, y2);
++  return measure();
  }
 diff --git a/extensions/resize/src/cycle-breakpoints.ts b/extensions/chrome-viewport/src/cycle-breakpoints.ts
 similarity index 85%
@@ -625,19 +805,18 @@ index 000000000..8fb4c0f1e
 +  }
 +}
 diff --git a/extensions/resize/src/measure-viewport.tsx b/extensions/chrome-viewport/src/measure-viewport.tsx
-similarity index 69%
+similarity index 65%
 rename from extensions/resize/src/measure-viewport.tsx
 rename to extensions/chrome-viewport/src/measure-viewport.tsx
-index c340568c2..dd7a5ba72 100644
+index c340568c2..6c1049a8e 100644
 --- a/extensions/resize/src/measure-viewport.tsx
 +++ b/extensions/chrome-viewport/src/measure-viewport.tsx
-@@ -13,14 +13,16 @@ export default function Command() {
+@@ -13,14 +13,17 @@ export default function Command() {
    } else {
      const outerW = data.bounds.x2 - data.bounds.x1;
      const outerH = data.bounds.y2 - data.bounds.y1;
 -    const zoomOk = Math.abs(data.dpr - Math.round(data.dpr)) <= 0.01;
-+    const zoomPct = Math.round(data.zoom * 100);
-+    const zoomOk = Math.abs(data.zoom - 1) <= 0.01;
++    const zoom = data.zoom;
      md = [
 -      "# Current Chrome Window",
 +      `# Current ${data.browser.label} Window`,
@@ -648,7 +827,9 @@ index c340568c2..dd7a5ba72 100644
 -      `**devicePixelRatio:** ${data.dpr} — zoom ${zoomOk ? "100% ✓" : "NOT 100%, press ⌘0"}`,
 +      `**Browser UI delta:** +${outerW - data.inner.w} wide / +${outerH - data.inner.h} tall`,
 +      `**devicePixelRatio:** ${data.dpr}`,
-+      `**Zoom:** ${zoomPct}% ${zoomOk ? "✓" : "— not 100%, press ⌘0"}`,
++      zoom === null
++        ? `**Zoom:** not readable in ${data.browser.label} — keep it at 100% (⌘0)`
++        : `**Zoom:** ${Math.round(zoom * 100)}% ${Math.abs(zoom - 1) <= 0.01 ? "✓" : "— not 100%, press ⌘0"}`,
        `**Display visible frame:** ${data.avail.w}×${data.avail.h} at (${data.avail.left}, ${data.avail.top})`,
      ].join("\n\n");
    }
@@ -878,31 +1059,60 @@ index 2e5f40903..678e52ca1 100644
        }
      />
 diff --git a/extensions/resize/src/resize.ts b/extensions/chrome-viewport/src/resize.ts
-similarity index 85%
+similarity index 68%
 rename from extensions/resize/src/resize.ts
 rename to extensions/chrome-viewport/src/resize.ts
-index d3479181c..0197ad718 100644
+index d3479181c..d31c49d9f 100644
 --- a/extensions/resize/src/resize.ts
 +++ b/extensions/chrome-viewport/src/resize.ts
 @@ -1,7 +1,7 @@
  import { getPreferenceValues, showHUD } from "@raycast/api";
  import { showFailureToast } from "@raycast/utils";
- import { measure, setBounds } from "./chrome";
+-import { measure, setBounds } from "./chrome";
 -import { openDeviceMode } from "./devtools";
++import { measure, resizeAndMeasure } from "./chrome";
 +import { closeDeviceModeIfNeeded, openDeviceMode } from "./devtools";
  import { Preset } from "./types";
  
  export type ApplyResult =
-@@ -23,7 +23,7 @@ export async function applyPreset(p: Preset): Promise<ApplyResult> {
+@@ -22,8 +22,8 @@ export async function applyPreset(p: Preset): Promise<ApplyResult> {
+   // single correction step below would land on the wrong viewport. Measured from
    // points ÷ CSS-px (see Measurement.zoom) so it catches 150%/200%/50% too, which
    // devicePixelRatio alone cannot (those are integer DPRs indistinguishable from 100%).
-   if (Math.abs(m1.zoom - 1) > 0.01) {
+-  if (Math.abs(m1.zoom - 1) > 0.01) {
 -    throw new Error(`Chrome zoom is ${Math.round(m1.zoom * 100)}%, not 100% — press ⌘0 and retry`);
++  if (m1.zoom !== null && Math.abs(m1.zoom - 1) > 0.01) {
 +    throw new Error(`${m1.browser.label} zoom is ${Math.round(m1.zoom * 100)}%, not 100% — press ⌘0 and retry`);
    }
  
    const chromeW = m1.bounds.x2 - m1.bounds.x1 - m1.inner.w;
-@@ -63,6 +63,10 @@ export async function applyAndNotify(p: Preset, prefix = ""): Promise<void> {
+@@ -39,14 +39,19 @@ export async function applyPreset(p: Preset): Promise<ApplyResult> {
+   const x1 = clampPos(m1.bounds.x1, m1.avail.left, m1.avail.left + m1.avail.w - outerW);
+   const y1 = clampPos(m1.bounds.y1, m1.avail.top, m1.avail.top + m1.avail.h - outerH);
+ 
+-  await setBounds(x1, y1, x1 + outerW, y1 + outerH);
+-
+-  let m2 = await measure();
+-  if (!clamped && (m2.inner.w !== p.viewport.w || m2.inner.h !== p.viewport.h)) {
++  let m2 = await resizeAndMeasure(x1, y1, x1 + outerW, y1 + outerH);
++  // Correct for chrome that changes with width (e.g. a sidebar that collapses):
++  // nudge by the remaining error until exact, no progress, or 3 tries.
++  for (let i = 0; i < 3 && !clamped; i++) {
+     const dw = p.viewport.w - m2.inner.w;
+     const dh = p.viewport.h - m2.inner.h;
+-    await setBounds(x1, y1, x1 + outerW + dw, y1 + outerH + dh);
+-    m2 = await measure();
++    if (dw === 0 && dh === 0) break;
++    const w = Math.min(m2.bounds.x2 - m2.bounds.x1 + dw, m1.avail.w);
++    const h = Math.min(m2.bounds.y2 - m2.bounds.y1 + dh, m1.avail.h);
++    const next = await resizeAndMeasure(x1, y1, x1 + w, y1 + h);
++    const progressed = next.inner.w !== m2.inner.w || next.inner.h !== m2.inner.h;
++    m2 = next;
++    if (!progressed) break;
+   }
+ 
+   return { kind: "resized", achieved: m2.inner, requested: p.viewport, clamped };
+@@ -63,6 +68,10 @@ export async function applyAndNotify(p: Preset, prefix = ""): Promise<void> {
      return;
    }
  
@@ -913,7 +1123,7 @@ index d3479181c..0197ad718 100644
    try {
      const r = await applyPreset(p);
      if (r.kind === "info") {
-@@ -76,9 +80,7 @@ export async function applyAndNotify(p: Preset, prefix = ""): Promise<void> {
+@@ -76,9 +85,7 @@ export async function applyAndNotify(p: Preset, prefix = ""): Promise<void> {
        ? "✓"
        : `(requested ${r.requested.w}×${r.requested.h}${r.clamped ? ", clamped to display" : ""})`;
      const caveat = p.pointer === "coarse" ? " · geometry only" : "";
