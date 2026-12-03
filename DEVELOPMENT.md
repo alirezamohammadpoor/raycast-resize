@@ -1,0 +1,24 @@
+# Development
+
+This extension is built and run locally with [Bun](https://bun.sh). `bun.lock` is the only lockfile.
+
+## Setup
+
+```sh
+brew install oven-sh/bun/bun   # or: curl -fsSL https://bun.sh/install | bash
+bun install
+bun run dev                    # ray develop, loads the extension into Raycast
+```
+
+## Scripts
+
+| Command             | What it does                                                          |
+| ------------------- | --------------------------------------------------------------------- |
+| `bun run dev`       | `ray develop`, hot-reloads the extension in Raycast                   |
+| `bun run build`     | `ray build -e dist`                                                   |
+| `bun run lint`      | `ray lint` (manifest, icons, ESLint, Prettier)                        |
+| `bun run fix-lint`  | `ray lint --fix`                                                      |
+| `bun run typecheck` | `tsc --noEmit`                                                        |
+| `bun run simulate`  | Runs `scripts/simulate-cycle-devtools.ts` (Bun runs TypeScript as-is) |
+
+Add dependencies with `bun add <pkg>` (or `bun add -d <pkg>` for dev tools) and commit `bun.lock`.

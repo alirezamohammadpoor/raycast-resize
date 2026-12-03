@@ -1,6 +1,6 @@
 /**
  * Regression simulation for Cycle + DevTools handoff fixes.
- * Run: npx tsx scripts/simulate-cycle-devtools.ts
+ * Run: bun run simulate  (or: bun scripts/simulate-cycle-devtools.ts)
  */
 
 import { DEVTOOLS_DOCK, expandForDeviceMode } from "../src/devtools-geometry";
