@@ -83,7 +83,7 @@ export async function measureViaAccessibility(browser: Browser): Promise<Measure
   try {
     out = (await runAppleScript(measureScript(browser.app), { language: "JavaScript", timeout: 15000 })).trim();
   } catch (e) {
-    throw new Error(`Couldn't read ${browser.label}'s window — Raycast needs Accessibility permission (${errText(e)})`);
+    throw permissionError(browser, e);
   }
   if (out === "ERR:NO_WINDOW") throw new Error(`No ${browser.label} window with a page open`);
   const d = JSON.parse(out);
@@ -108,12 +108,24 @@ export async function setBoundsViaAccessibility(
   y2: number,
 ): Promise<void> {
   const [x, y, w, h] = [x1, y1, x2 - x1, y2 - y1].map(Math.round);
-  const out = (
-    await runAppleScript(setBoundsScript(browser.app, x, y, w, h), { language: "JavaScript", timeout: 15000 })
-  ).trim();
+  let out: string;
+  try {
+    out = (
+      await runAppleScript(setBoundsScript(browser.app, x, y, w, h), { language: "JavaScript", timeout: 15000 })
+    ).trim();
+  } catch (e) {
+    throw permissionError(browser, e);
+  }
   if (out === "ERR:NO_WINDOW") throw new Error(`No ${browser.label} window with a page open`);
 }
 
-function errText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+function permissionError(browser: Browser, e: unknown): Error {
+  const msg = e instanceof Error ? e.message : String(e);
+  // -1743: Automation (Apple Events) to System Events denied; -1719/-25211: no Accessibility.
+  if (msg.includes("-1743")) {
+    return new Error(
+      "Allow Raycast to control System Events: System Settings → Privacy & Security → Automation → Raycast",
+    );
+  }
+  return new Error(`Couldn't read ${browser.label}'s window — Raycast needs Accessibility permission (${msg})`);
 }
