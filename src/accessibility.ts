@@ -58,20 +58,17 @@ function pageWindow() {
   if (!found) return "ERR:NO_WINDOW";
   ${
     target
-      ? `// Each AX set is a visible window step, so only touch what differs. Size
-  // first; macOS may nudge the origin when the size changes, so check it after.
+      ? `// Each AX set is a visible window step, so only touch what differs. Move
+  // first so a grow isn't clamped by the screen edge, then size, then re-check
+  // the origin, which macOS may nudge when the size changes.
+  const want = [${target.x}, ${target.y}];
+  const p0 = found.w.position();
+  if (p0[0] !== want[0] || p0[1] !== want[1]) found.w.position = want;
   const sz = found.w.size();
-  if (sz[0] !== ${target.w} || sz[1] !== ${target.h}) found.w.size = [${target.w}, ${target.h}];
-  const pos = found.w.position();
-  if (pos[0] !== ${target.x} || pos[1] !== ${target.y}) found.w.position = [${target.x}, ${target.y}];
-  // The page relayouts after the window resizes; wait until its size settles so
-  // the correction step doesn't work from a stale viewport.
-  let last = found.web.size();
-  for (let i = 0; i < 20; i++) {
-    delay(0.05);
-    const now = found.web.size();
-    if (now[0] === last[0] && now[1] === last[1] && i > 0) break;
-    last = now;
+  if (sz[0] !== ${target.w} || sz[1] !== ${target.h}) {
+    found.w.size = [${target.w}, ${target.h}];
+    const p1 = found.w.position();
+    if (p1[0] !== want[0] || p1[1] !== want[1]) found.w.position = want;
   }`
       : ""
   }
