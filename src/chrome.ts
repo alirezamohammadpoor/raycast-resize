@@ -1,4 +1,5 @@
 import { runAppleScript } from "@raycast/utils";
+import { measureViaAccessibility, setBoundsViaAccessibility } from "./accessibility";
 import { Browser, getBrowser } from "./browser";
 
 export interface Measurement {
@@ -9,7 +10,8 @@ export interface Measurement {
   // CSS px (window.outerWidth). 1.0 at 100% zoom on any display, independent of
   // Retina backing scale — unlike devicePixelRatio, which is an integer at 150%,
   // 200%, 50% zoom and cannot distinguish those from 100%.
-  zoom: number;
+  // null when the browser is measured through Accessibility, which can't see zoom.
+  zoom: number | null;
   avail: { w: number; h: number; left: number; top: number };
   /** The browser that was measured. */
   browser: Browser;
@@ -48,6 +50,7 @@ end tell`;
 
 export async function measure(): Promise<Measurement> {
   const browser = await getBrowser();
+  if (browser.driver === "accessibility") return measureViaAccessibility(browser);
   const { app, label } = browser;
   const out = (await runAppleScript(measureScript(app))).trim();
 
@@ -82,7 +85,8 @@ export async function measure(): Promise<Measurement> {
 }
 
 export async function setBounds(x1: number, y1: number, x2: number, y2: number): Promise<void> {
+  const browser = await getBrowser();
+  if (browser.driver === "accessibility") return setBoundsViaAccessibility(browser, x1, y1, x2, y2);
   const coords = [x1, y1, x2, y2].map(Math.round).join(", ");
-  const { app } = await getBrowser();
-  await runAppleScript(`tell application "${app}" to set bounds of front window to {${coords}}`);
+  await runAppleScript(`tell application "${browser.app}" to set bounds of front window to {${coords}}`);
 }

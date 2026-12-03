@@ -22,7 +22,7 @@ export async function applyPreset(p: Preset): Promise<ApplyResult> {
   // single correction step below would land on the wrong viewport. Measured from
   // points ÷ CSS-px (see Measurement.zoom) so it catches 150%/200%/50% too, which
   // devicePixelRatio alone cannot (those are integer DPRs indistinguishable from 100%).
-  if (Math.abs(m1.zoom - 1) > 0.01) {
+  if (m1.zoom !== null && Math.abs(m1.zoom - 1) > 0.01) {
     throw new Error(`${m1.browser.label} zoom is ${Math.round(m1.zoom * 100)}%, not 100% — press ⌘0 and retry`);
   }
 
