@@ -1,6 +1,5 @@
 import { Detail } from "@raycast/api";
 import { usePromise } from "@raycast/utils";
-import { getBrowser } from "./browser";
 import { measure } from "./chrome";
 
 export default function Command() {
@@ -17,7 +16,7 @@ export default function Command() {
     const zoomPct = Math.round(data.zoom * 100);
     const zoomOk = Math.abs(data.zoom - 1) <= 0.01;
     md = [
-      `# Current ${getBrowser().label} Window`,
+      `# Current ${data.browser.label} Window`,
       "",
       `**Viewport:** ${data.inner.w}×${data.inner.h} CSS px`,
       `**Outer window:** ${outerW}×${outerH} at (${data.bounds.x1}, ${data.bounds.y1})`,

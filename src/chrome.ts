@@ -1,5 +1,5 @@
 import { runAppleScript } from "@raycast/utils";
-import { getBrowser } from "./browser";
+import { Browser, getBrowser } from "./browser";
 
 export interface Measurement {
   bounds: { x1: number; y1: number; x2: number; y2: number };
@@ -11,9 +11,11 @@ export interface Measurement {
   // 200%, 50% zoom and cannot distinguish those from 100%.
   zoom: number;
   avail: { w: number; h: number; left: number; top: number };
+  /** The browser that was measured. */
+  browser: Browser;
 }
 
-export function setupHint(label = getBrowser().label): string {
+export function setupHint(label: string): string {
   return `Enable ${label} → View → Developer → "Allow JavaScript from Apple Events" (restart ${label} if just toggled), then retry`;
 }
 
@@ -45,7 +47,8 @@ tell application "${app}"
 end tell`;
 
 export async function measure(): Promise<Measurement> {
-  const { app, label } = getBrowser();
+  const browser = await getBrowser();
+  const { app, label } = browser;
   const out = (await runAppleScript(measureScript(app))).trim();
 
   if (out === "ERR:NO_WINDOW") throw new Error(`No ${label} window open`);
@@ -74,10 +77,12 @@ export async function measure(): Promise<Measurement> {
     dpr: d.dpr,
     zoom: (x2 - x1) / d.ow,
     avail: { w: d.aw, h: d.ah, left: d.al, top: d.at },
+    browser,
   };
 }
 
 export async function setBounds(x1: number, y1: number, x2: number, y2: number): Promise<void> {
   const coords = [x1, y1, x2, y2].map(Math.round).join(", ");
-  await runAppleScript(`tell application "${getBrowser().app}" to set bounds of front window to {${coords}}`);
+  const { app } = await getBrowser();
+  await runAppleScript(`tell application "${app}" to set bounds of front window to {${coords}}`);
 }

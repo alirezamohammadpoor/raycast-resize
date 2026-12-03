@@ -61,11 +61,15 @@
     {
       "name": "browser",
       "title": "Browser",
-      "description": "Which Chromium browser to resize and measure.",
+      "description": "Which browser to resize and measure. Default browser follows macOS; Chrome and Dia are supported.",
       "type": "dropdown",
       "required": false,
-      "default": "chrome",
+      "default": "default",
       "data": [
+        {
+          "title": "Default browser",
+          "value": "default"
+        },
         {
           "title": "Google Chrome",
           "value": "chrome"

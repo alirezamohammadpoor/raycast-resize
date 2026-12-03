@@ -9,6 +9,6 @@ Hi @pernielsentikaer, thanks for the careful review!
 
 **Window Sizer:** the3ash confirmed in #31219 that Chrome-specific behavior and DevTools integration are outside Window Sizer's scope, so they'd prefer to keep them separate.
 
-**Also new:** a **Browser** preference (Google Chrome or Dia). Both are Chromium and share Chrome's AppleScript suite.
+**Also new:** the extension now follows the macOS default browser when it is Chrome or Dia (both Chromium, sharing Chrome's AppleScript suite), with a **Browser** preference to override it. An unsupported default such as Safari shows an error pointing to that preference.
 
 Ready for another look 🙏

@@ -13,10 +13,10 @@ index 000000000..fc0f50306
 +  "singleQuote": false
 +}
 diff --git a/extensions/resize/CHANGELOG.md b/extensions/chrome-viewport/CHANGELOG.md
-similarity index 86%
+similarity index 82%
 rename from extensions/resize/CHANGELOG.md
 rename to extensions/chrome-viewport/CHANGELOG.md
-index 639592be9..4a39e29cc 100644
+index 639592be9..485071677 100644
 --- a/extensions/resize/CHANGELOG.md
 +++ b/extensions/chrome-viewport/CHANGELOG.md
 @@ -1,4 +1,4 @@
@@ -32,11 +32,11 @@ index 639592be9..4a39e29cc 100644
 -- Custom presets in `~/.config/resize/presets.json`, merged over the built-ins by id.
 +- Custom presets in the extension support folder (`presets.json`), merged over the built-ins by id.
  - **Measure Viewport** command for inspecting the current viewport, window bounds, chrome delta, and zoom state.
-+- **Browser** preference: Google Chrome or Dia.
++- Works with your default browser when it is Chrome or Dia; a **Browser** preference overrides it.
  - Guards against silently wrong results: aborts when Chrome zoom is not 100%, clamps presets taller than the display and says so, and distinguishes a disabled Apple Events setting from an internal `chrome://` tab.
 diff --git a/extensions/chrome-viewport/README.md b/extensions/chrome-viewport/README.md
 new file mode 100644
-index 000000000..cc75e41da
+index 000000000..891c4a488
 --- /dev/null
 +++ b/extensions/chrome-viewport/README.md
 @@ -0,0 +1,45 @@
@@ -52,9 +52,9 @@ index 000000000..cc75e41da
 +2. Chrome → **View → Developer → Allow JavaScript from Apple Events** (one-time; needed to measure the viewport).
 +3. First resize prompts macOS to allow Raycast to control Chrome — accept.
 +
-+### Using Dia
++### Which browser
 +
-+Set **Browser** to Dia in extension preferences (⌘⇧, on any command). Everything else works the same: enable **View → Developer → Allow JavaScript from Apple Events** in Dia, and accept the prompt to let Raycast control Dia.
++The extension drives your macOS default browser when it's Chrome or Dia. To use another one than your default, set **Browser** in extension preferences (⌘⇧, on any command). Dia works the same as Chrome: enable **View → Developer → Allow JavaScript from Apple Events** in Dia, and accept the prompt to let Raycast control Dia.
 +
 +## Permissions & how it works
 +
@@ -130,10 +130,10 @@ index 0acbdd57c..b0bf4ad72 100644
        "dependencies": {
          "@raycast/api": "^1.94.0",
 diff --git a/extensions/resize/package.json b/extensions/chrome-viewport/package.json
-similarity index 89%
+similarity index 87%
 rename from extensions/resize/package.json
 rename to extensions/chrome-viewport/package.json
-index 3795ad556..7de07897a 100644
+index 3795ad556..b3a9d7034 100644
 --- a/extensions/resize/package.json
 +++ b/extensions/chrome-viewport/package.json
 @@ -1,8 +1,8 @@
@@ -158,7 +158,7 @@ index 3795ad556..7de07897a 100644
      },
      {
        "name": "apply-preset",
-@@ -31,32 +32,54 @@
+@@ -31,32 +32,58 @@
            "type": "text",
            "required": true
          }
@@ -196,11 +196,15 @@ index 3795ad556..7de07897a 100644
 +    {
 +      "name": "browser",
 +      "title": "Browser",
-+      "description": "Which Chromium browser to resize and measure.",
++      "description": "Which browser to resize and measure. Default browser follows macOS; Chrome and Dia are supported.",
 +      "type": "dropdown",
 +      "required": false,
-+      "default": "chrome",
++      "default": "default",
 +      "data": [
++        {
++          "title": "Default browser",
++          "value": "default"
++        },
 +        {
 +          "title": "Google Chrome",
 +          "value": "chrome"
@@ -254,11 +258,12 @@ index 97ce72a0c..98f567777 100644
      await showHUD(`No preset matching “${props.arguments.preset}”`);
 diff --git a/extensions/chrome-viewport/src/browser.ts b/extensions/chrome-viewport/src/browser.ts
 new file mode 100644
-index 000000000..bbe21c338
+index 000000000..d8a0c1c70
 --- /dev/null
 +++ b/extensions/chrome-viewport/src/browser.ts
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,58 @@
 +import { getPreferenceValues } from "@raycast/api";
++import { runAppleScript } from "@raycast/utils";
 +
 +export interface Browser {
 +  /** AppleScript application name, also the System Events process name. */
@@ -267,36 +272,78 @@ index 000000000..bbe21c338
 +  label: string;
 +}
 +
++// Chromium browsers that expose Chrome's AppleScript suite (`bounds`, `execute javascript`).
 +const BROWSERS: Record<string, Browser> = {
 +  chrome: { app: "Google Chrome", label: "Chrome" },
 +  dia: { app: "Dia", label: "Dia" },
 +};
 +
-+/** The browser picked in extension preferences. Both are Chromium and share Chrome's AppleScript suite. */
-+export function getBrowser(): Browser {
++const BY_BUNDLE_ID: Record<string, Browser> = {
++  "com.google.chrome": BROWSERS.chrome,
++  "company.thebrowser.dia": BROWSERS.dia,
++};
++
++// JXA: the app macOS opens https links with. Returns "bundleId|name".
++const DEFAULT_BROWSER_JXA = `
++ObjC.import("AppKit");
++const url = $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL($.NSURL.URLWithString("https://example.com"));
++const bundle = $.NSBundle.bundleWithURL(url);
++const name = ObjC.unwrap(url.lastPathComponent).replace(/\\.app$/, "");
++ObjC.unwrap(bundle.bundleIdentifier) + "|" + name;`;
++
++let cached: Promise<Browser> | undefined;
++
++/**
++ * The browser to drive: the Browser preference when it names one, otherwise the
++ * system default browser. A default we can't script (Safari, Firefox, …) throws
++ * with a pointer to the preference.
++ */
++export function getBrowser(): Promise<Browser> {
++  cached ??= resolveBrowser();
++  return cached;
++}
++
++async function resolveBrowser(): Promise<Browser> {
 +  const { browser } = getPreferenceValues<{ browser?: string }>();
-+  return BROWSERS[browser ?? "chrome"] ?? BROWSERS.chrome;
++  if (browser && BROWSERS[browser]) return BROWSERS[browser];
++
++  let out: string;
++  try {
++    out = (await runAppleScript(DEFAULT_BROWSER_JXA, { language: "JavaScript" })).trim();
++  } catch {
++    throw new Error("Couldn't detect your default browser — pick Chrome or Dia in the Browser preference");
++  }
++  const [bundleId, name] = out.split("|");
++  const match = BY_BUNDLE_ID[bundleId.toLowerCase()] ?? Object.values(BROWSERS).find((b) => b.app === name);
++  if (match) return match;
++  throw new Error(
++    `Your default browser (${name || bundleId}) isn't supported — set Browser to Chrome or Dia in preferences`,
++  );
 +}
 diff --git a/extensions/resize/src/chrome.ts b/extensions/chrome-viewport/src/chrome.ts
-similarity index 68%
+similarity index 65%
 rename from extensions/resize/src/chrome.ts
 rename to extensions/chrome-viewport/src/chrome.ts
-index 8f9139993..b77538250 100644
+index 8f9139993..1e6b126b4 100644
 --- a/extensions/resize/src/chrome.ts
 +++ b/extensions/chrome-viewport/src/chrome.ts
 @@ -1,4 +1,5 @@
  import { runAppleScript } from "@raycast/utils";
-+import { getBrowser } from "./browser";
++import { Browser, getBrowser } from "./browser";
  
  export interface Measurement {
    bounds: { x1: number; y1: number; x2: number; y2: number };
-@@ -12,10 +13,11 @@ export interface Measurement {
+@@ -10,12 +11,15 @@ export interface Measurement {
+   // 200%, 50% zoom and cannot distinguish those from 100%.
+   zoom: number;
    avail: { w: number; h: number; left: number; top: number };
++  /** The browser that was measured. */
++  browser: Browser;
  }
  
 -export const SETUP_HINT =
 -  'Enable Chrome → View → Developer → "Allow JavaScript from Apple Events" (restart Chrome if just toggled), then retry';
-+export function setupHint(label = getBrowser().label): string {
++export function setupHint(label: string): string {
 +  return `Enable ${label} → View → Developer → "Allow JavaScript from Apple Events" (restart ${label} if just toggled), then retry`;
 +}
  
@@ -305,7 +352,7 @@ index 8f9139993..b77538250 100644
  
  // No string literals inside the JS payload — it is embedded in an AppleScript string.
  const MEASURE_JS =
-@@ -23,8 +25,8 @@ const MEASURE_JS =
+@@ -23,8 +27,8 @@ const MEASURE_JS =
    "dpr:window.devicePixelRatio,aw:screen.availWidth,ah:screen.availHeight," +
    "al:screen.availLeft||0,at:screen.availTop||0})";
  
@@ -316,12 +363,13 @@ index 8f9139993..b77538250 100644
  	if (count of windows) is 0 then return "ERR:NO_WINDOW"
  	set theURL to ""
  	try
-@@ -43,28 +45,28 @@ tell application "Google Chrome"
+@@ -43,28 +47,29 @@ tell application "Google Chrome"
  end tell`;
  
  export async function measure(): Promise<Measurement> {
 -  const out = (await runAppleScript(MEASURE_SCRIPT)).trim();
-+  const { app, label } = getBrowser();
++  const browser = await getBrowser();
++  const { app, label } = browser;
 +  const out = (await runAppleScript(measureScript(app))).trim();
  
 -  if (out === "ERR:NO_WINDOW") throw new Error("No Chrome window open");
@@ -353,14 +401,21 @@ index 8f9139993..b77538250 100644
    }
    return {
      bounds: { x1, y1, x2, y2 },
-@@ -77,7 +79,5 @@ export async function measure(): Promise<Measurement> {
+@@ -72,12 +77,12 @@ export async function measure(): Promise<Measurement> {
+     dpr: d.dpr,
+     zoom: (x2 - x1) / d.ow,
+     avail: { w: d.aw, h: d.ah, left: d.al, top: d.at },
++    browser,
+   };
+ }
  
  export async function setBounds(x1: number, y1: number, x2: number, y2: number): Promise<void> {
    const coords = [x1, y1, x2, y2].map(Math.round).join(", ");
 -  await runAppleScript(
 -    `tell application "Google Chrome" to set bounds of front window to {${coords}}`,
 -  );
-+  await runAppleScript(`tell application "${getBrowser().app}" to set bounds of front window to {${coords}}`);
++  const { app } = await getBrowser();
++  await runAppleScript(`tell application "${app}" to set bounds of front window to {${coords}}`);
  }
 diff --git a/extensions/resize/src/cycle-breakpoints.ts b/extensions/chrome-viewport/src/cycle-breakpoints.ts
 similarity index 85%
@@ -425,10 +480,10 @@ index 000000000..b33dffdbc
 +}
 diff --git a/extensions/chrome-viewport/src/devtools.ts b/extensions/chrome-viewport/src/devtools.ts
 new file mode 100644
-index 000000000..a6c7f5b05
+index 000000000..8fb4c0f1e
 --- /dev/null
 +++ b/extensions/chrome-viewport/src/devtools.ts
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,140 @@
 +import { closeMainWindow, LocalStorage, showHUD } from "@raycast/api";
 +import { runAppleScript, showFailureToast } from "@raycast/utils";
 +import { getBrowser } from "./browser";
@@ -480,9 +535,9 @@ index 000000000..a6c7f5b05
 +	keystroke "i" using {command down, option down}
 +end tell`;
 +
-+async function devToolsState(): Promise<DevToolsState> {
++async function devToolsState(app: string): Promise<DevToolsState> {
 +  try {
-+    const out = (await runAppleScript(stateScript(getBrowser().app))).trim();
++    const out = (await runAppleScript(stateScript(app))).trim();
 +    return out === "open" || out === "closed" ? out : "unknown";
 +  } catch {
 +    return "unknown";
@@ -490,16 +545,16 @@ index 000000000..a6c7f5b05
 +}
 +
 +export async function openDeviceMode(deviceName: string, viewport?: { w: number; h: number }): Promise<void> {
-+  const { label } = getBrowser();
 +  let previousBounds: { x1: number; y1: number; x2: number; y2: number } | undefined;
 +
 +  try {
 +    await closeMainWindow();
++    const { app, label } = await getBrowser();
 +
 +    // A remembered flag can be stale (DevTools closed by hand), so drop it and
 +    // re-derive everything from the real menu state.
 +    await LocalStorage.removeItem(DT_HANDOFF_KEY);
-+    const before = await devToolsState();
++    const before = await devToolsState(app);
 +    if (before === "unknown") {
 +      throw new Error(`Couldn't read ${label}'s Developer Tools state — check Raycast's Accessibility permission`);
 +    }
@@ -507,7 +562,7 @@ index 000000000..a6c7f5b05
 +    let openedByUs = false;
 +    if (before === "closed") {
 +      await runAppleScript(OPEN_KEYS);
-+      if ((await devToolsState()) !== "open") {
++      if ((await devToolsState(app)) !== "open") {
 +        throw new Error(`${label} DevTools didn't open`);
 +      }
 +      openedByUs = true;
@@ -556,7 +611,13 @@ index 000000000..a6c7f5b05
 +  const active = (await LocalStorage.getItem<string>(DT_HANDOFF_KEY)) === "1";
 +  if (!active) return;
 +  await LocalStorage.removeItem(DT_HANDOFF_KEY);
-+  if ((await devToolsState()) !== "open") return;
++  let app: string;
++  try {
++    app = (await getBrowser()).app;
++  } catch {
++    return;
++  }
++  if ((await devToolsState(app)) !== "open") return;
 +  try {
 +    await runAppleScript(TOGGLE_DEVTOOLS_KEYS);
 +  } catch {
@@ -564,20 +625,13 @@ index 000000000..a6c7f5b05
 +  }
 +}
 diff --git a/extensions/resize/src/measure-viewport.tsx b/extensions/chrome-viewport/src/measure-viewport.tsx
-similarity index 67%
+similarity index 69%
 rename from extensions/resize/src/measure-viewport.tsx
 rename to extensions/chrome-viewport/src/measure-viewport.tsx
-index c340568c2..a40e96def 100644
+index c340568c2..dd7a5ba72 100644
 --- a/extensions/resize/src/measure-viewport.tsx
 +++ b/extensions/chrome-viewport/src/measure-viewport.tsx
-@@ -1,5 +1,6 @@
- import { Detail } from "@raycast/api";
- import { usePromise } from "@raycast/utils";
-+import { getBrowser } from "./browser";
- import { measure } from "./chrome";
- 
- export default function Command() {
-@@ -13,14 +14,16 @@ export default function Command() {
+@@ -13,14 +13,16 @@ export default function Command() {
    } else {
      const outerW = data.bounds.x2 - data.bounds.x1;
      const outerH = data.bounds.y2 - data.bounds.y1;
@@ -586,7 +640,7 @@ index c340568c2..a40e96def 100644
 +    const zoomOk = Math.abs(data.zoom - 1) <= 0.01;
      md = [
 -      "# Current Chrome Window",
-+      `# Current ${getBrowser().label} Window`,
++      `# Current ${data.browser.label} Window`,
        "",
        `**Viewport:** ${data.inner.w}×${data.inner.h} CSS px`,
        `**Outer window:** ${outerW}×${outerH} at (${data.bounds.x1}, ${data.bounds.y1})`,
@@ -824,32 +878,31 @@ index 2e5f40903..678e52ca1 100644
        }
      />
 diff --git a/extensions/resize/src/resize.ts b/extensions/chrome-viewport/src/resize.ts
-similarity index 84%
+similarity index 85%
 rename from extensions/resize/src/resize.ts
 rename to extensions/chrome-viewport/src/resize.ts
-index d3479181c..138aa8e7a 100644
+index d3479181c..0197ad718 100644
 --- a/extensions/resize/src/resize.ts
 +++ b/extensions/chrome-viewport/src/resize.ts
-@@ -1,7 +1,8 @@
+@@ -1,7 +1,7 @@
  import { getPreferenceValues, showHUD } from "@raycast/api";
  import { showFailureToast } from "@raycast/utils";
  import { measure, setBounds } from "./chrome";
 -import { openDeviceMode } from "./devtools";
 +import { closeDeviceModeIfNeeded, openDeviceMode } from "./devtools";
-+import { getBrowser } from "./browser";
  import { Preset } from "./types";
  
  export type ApplyResult =
-@@ -23,7 +24,7 @@ export async function applyPreset(p: Preset): Promise<ApplyResult> {
+@@ -23,7 +23,7 @@ export async function applyPreset(p: Preset): Promise<ApplyResult> {
    // points ÷ CSS-px (see Measurement.zoom) so it catches 150%/200%/50% too, which
    // devicePixelRatio alone cannot (those are integer DPRs indistinguishable from 100%).
    if (Math.abs(m1.zoom - 1) > 0.01) {
 -    throw new Error(`Chrome zoom is ${Math.round(m1.zoom * 100)}%, not 100% — press ⌘0 and retry`);
-+    throw new Error(`${getBrowser().label} zoom is ${Math.round(m1.zoom * 100)}%, not 100% — press ⌘0 and retry`);
++    throw new Error(`${m1.browser.label} zoom is ${Math.round(m1.zoom * 100)}%, not 100% — press ⌘0 and retry`);
    }
  
    const chromeW = m1.bounds.x2 - m1.bounds.x1 - m1.inner.w;
-@@ -63,6 +64,10 @@ export async function applyAndNotify(p: Preset, prefix = ""): Promise<void> {
+@@ -63,6 +63,10 @@ export async function applyAndNotify(p: Preset, prefix = ""): Promise<void> {
      return;
    }
  
@@ -860,7 +913,7 @@ index d3479181c..138aa8e7a 100644
    try {
      const r = await applyPreset(p);
      if (r.kind === "info") {
-@@ -76,9 +81,7 @@ export async function applyAndNotify(p: Preset, prefix = ""): Promise<void> {
+@@ -76,9 +80,7 @@ export async function applyAndNotify(p: Preset, prefix = ""): Promise<void> {
        ? "✓"
        : `(requested ${r.requested.w}×${r.requested.h}${r.clamped ? ", clamped to display" : ""})`;
      const caveat = p.pointer === "coarse" ? " · geometry only" : "";
