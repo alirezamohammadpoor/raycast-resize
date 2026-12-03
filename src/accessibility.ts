@@ -66,9 +66,23 @@ function pageWindow() {
   if (p0[0] !== want[0] || p0[1] !== want[1]) found.w.position = want;
   const sz = found.w.size();
   if (sz[0] !== ${target.w} || sz[1] !== ${target.h}) {
+    const before = found.web.size();
     found.w.size = [${target.w}, ${target.h}];
     const p1 = found.w.position();
     if (p1[0] !== want[0] || p1[1] !== want[1]) found.w.position = want;
+    // Chromium updates its accessibility tree after the relayout, so the page
+    // size lags the window. Wait until it has moved off the old value and then
+    // held still for two reads (max ~1s), or the correction works from a stale
+    // size and the window bounces between viewports.
+    let last = before, moved = false, stable = 0;
+    for (let i = 0; i < 20; i++) {
+      delay(0.05);
+      const now = found.web.size();
+      if (now[0] !== before[0] || now[1] !== before[1]) moved = true;
+      stable = now[0] === last[0] && now[1] === last[1] ? stable + 1 : 0;
+      last = now;
+      if (moved && stable >= 2) break;
+    }
   }`
       : ""
   }
