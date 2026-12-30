@@ -1,7 +1,9 @@
 import { getPreferenceValues, showHUD } from "@raycast/api";
 import { showFailureToast } from "@raycast/utils";
+import { getBrowser } from "./browser";
 import { measure, resizeAndMeasure } from "./chrome";
 import { closeDeviceModeIfNeeded, openDeviceMode } from "./devtools";
+import { resizeViaHelper } from "./native-resize";
 import { Preset } from "./types";
 
 export type ApplyResult =
@@ -15,6 +17,12 @@ export type ApplyResult =
 
 export async function applyPreset(p: Preset): Promise<ApplyResult> {
   if (p.strategy === "info") return { kind: "info" };
+
+  const { helperBundleId } = await getBrowser();
+  if (helperBundleId) {
+    const r = await resizeViaHelper(helperBundleId, p.viewport);
+    if (r) return { kind: "resized", achieved: r.achieved, requested: p.viewport, clamped: r.clamped };
+  }
 
   const m1 = await measure();
 

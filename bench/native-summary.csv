@@ -1,0 +1,25 @@
+direction,stage,n,median_ms,p95_ms,max_ms
+mobile to laptop,raycast launch,30,82.8,96.7,103.2
+mobile to laptop,browser lookup,30,0.0,1,1
+mobile to laptop,measure,30,60.8,71.3,77.1
+mobile to laptop,of which process start,30,9.1,16.9,17.5
+mobile to laptop,resize + settle,30,33.7,38.4,39.9
+mobile to laptop,correction,30,0.1,0.2,0.2
+mobile to laptop,corrections (count),30,0.0,0,0
+mobile to laptop,process exit,30,1.8,3.2,9.0
+mobile to laptop,TOTAL start to final window size,30,112.6,131.0,136.4
+mobile to laptop,TOTAL start to verified,30,98.5,111,111
+mobile to laptop,TOTAL trigger to final window size,30,196.1,227.7,239.6
+mobile to laptop,window steps (count),30,1.0,1,1
+laptop to mobile,raycast launch,30,82.8,91.9,94.6
+laptop to mobile,browser lookup,30,0.0,0,0
+laptop to mobile,measure,30,57.2,71.5,72.6
+laptop to mobile,of which process start,30,8.9,12.8,15.3
+laptop to mobile,resize + settle,30,34.3,41.8,42.5
+laptop to mobile,correction,30,0.1,1.6,6.6
+laptop to mobile,corrections (count),30,0.0,0,0
+laptop to mobile,process exit,30,1.7,5.3,7.8
+laptop to mobile,TOTAL start to final window size,30,106.9,124.8,128.0
+laptop to mobile,TOTAL start to verified,30,97.0,111,111
+laptop to mobile,TOTAL trigger to final window size,30,190.0,213.5,219.4
+laptop to mobile,window steps (count),30,1.0,1,1

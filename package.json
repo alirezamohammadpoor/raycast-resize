@@ -322,8 +322,8 @@
     "typescript": "^5.5.0"
   },
   "scripts": {
-    "dev": "ray develop",
-    "build": "ray build -e dist",
+    "dev": "bash scripts/build-helper.sh && ray develop",
+    "build": "bash scripts/build-helper.sh && ray build -e dist",
     "lint": "ray lint",
     "fix-lint": "ray lint --fix",
     "typecheck": "tsc --noEmit",
