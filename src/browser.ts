@@ -11,13 +11,15 @@ export interface Browser {
    * javascript), or macOS Accessibility when the browser's dictionary can't.
    */
   driver: "applescript" | "accessibility";
+  /** Set when the native helper (helper/main.swift) can resize this browser. */
+  helperBundleId?: string;
 }
 
 // Supported Chromium browsers.
 const BROWSERS: Record<string, Browser> = {
   chrome: { app: "Google Chrome", label: "Chrome", driver: "applescript" },
   // Dia has no `bounds` in its dictionary and runs JS only behind a launch flag.
-  dia: { app: "Dia", label: "Dia", driver: "accessibility" },
+  dia: { app: "Dia", label: "Dia", driver: "accessibility", helperBundleId: "company.thebrowser.dia" },
 };
 
 const BY_BUNDLE_ID: Record<string, Browser> = {

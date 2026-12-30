@@ -24,6 +24,7 @@ if ! pgrep -xq Raycast; then
 fi
 
 bun install --frozen-lockfile
+bash scripts/build-helper.sh
 
 LOG=$(mktemp)
 trap 'rm -f "$LOG"' EXIT

@@ -1,0 +1,150 @@
+diff --git a/src/accessibility.ts b/src/accessibility.ts
+index 41460cd..2333bb2 100644
+--- a/src/accessibility.ts
++++ b/src/accessibility.ts
+@@ -1,6 +1,7 @@
+ import { runAppleScript } from "@raycast/utils";
+ import type { Browser } from "./browser";
+ import type { Measurement } from "./chrome";
++import { mark } from "./trace";
+ 
+ // Measure and resize through macOS Accessibility (System Events) instead of the
+ // browser's own AppleScript. Dia's dictionary has no window `bounds` and only runs
+@@ -11,6 +12,7 @@ import type { Measurement } from "./chrome";
+ // roles in bulk, only descends into containers that can hold the page, and does
+ // resize + re-measure in one osascript run.
+ const script = (app: string, target?: { x: number; y: number; w: number; h: number }) => `
++const T = { start: Date.now() };
+ ObjC.import("AppKit");
+ const se = Application("System Events");
+ const proc = se.processes.byName(${JSON.stringify(app)});
+@@ -56,6 +58,7 @@ function pageWindow() {
+     found = pageWindow();
+   }
+   if (!found) return "ERR:NO_WINDOW";
++  T.found = Date.now();
+   ${
+     target
+       ? `// Each AX set is a visible window step, so only touch what differs. Move
+@@ -70,6 +73,7 @@ function pageWindow() {
+     found.w.size = [${target.w}, ${target.h}];
+     const p1 = found.w.position();
+     if (p1[0] !== want[0] || p1[1] !== want[1]) found.w.position = want;
++    T.set = Date.now();
+     // Chromium updates its accessibility tree after the relayout, so the page
+     // size lags the window. Wait until it has moved off the old value and then
+     // held still for two reads (max ~1s), or the correction works from a stale
+@@ -83,6 +87,7 @@ function pageWindow() {
+       last = now;
+       if (moved && stable >= 2) break;
+     }
++    T.settled = Date.now();
+   }`
+       : ""
+   }
+@@ -100,8 +105,9 @@ function pageWindow() {
+     if (cx >= f.origin.x && cx < f.origin.x + f.size.width && cy >= top && cy < top + f.size.height) pick = s;
+   }
+   const v = pick.visibleFrame;
++  T.end = Date.now();
+   return JSON.stringify({
+-    x, y, w, h, iw, ih, dpr: pick.backingScaleFactor,
++    T, x, y, w, h, iw, ih, dpr: pick.backingScaleFactor,
+     aw: v.size.width, ah: v.size.height, al: v.origin.x, at: primaryH - (v.origin.y + v.size.height),
+   });
+ })()`;
+@@ -125,6 +131,7 @@ export async function measureViaAccessibility(
+   }
+   if (out === "ERR:NO_WINDOW") throw new Error(`No ${browser.label} window with a page open`);
+   const d = JSON.parse(out);
++  mark("script", { target: !!target, T: d.T });
+   if ([d.x, d.y, d.w, d.h, d.iw, d.ih].some((n) => !Number.isFinite(n)) || d.iw <= 0) {
+     throw new Error(`Could not parse ${browser.label} measurement: ${out}`);
+   }
+diff --git a/src/apply-preset.ts b/src/apply-preset.ts
+index 98f5677..8eea8f6 100644
+--- a/src/apply-preset.ts
++++ b/src/apply-preset.ts
+@@ -1,8 +1,10 @@
+ import { LaunchProps, showHUD } from "@raycast/api";
+ import { loadPresets } from "./presets";
+ import { applyAndNotify } from "./resize";
++import { flush, mark } from "./trace";
+ 
+ export default async function Command(props: LaunchProps<{ arguments: { preset: string } }>) {
++  mark("entry");
+   const query = props.arguments.preset.trim().toLowerCase();
+   const { presets } = loadPresets();
+ 
+@@ -14,4 +16,6 @@ export default async function Command(props: LaunchProps<{ arguments: { preset:
+     return;
+   }
+   await applyAndNotify(preset);
++  mark("done");
++  flush({ preset: preset.id });
+ }
+diff --git a/src/resize.ts b/src/resize.ts
+index d31c49d..47bd273 100644
+--- a/src/resize.ts
++++ b/src/resize.ts
+@@ -3,6 +3,8 @@ import { showFailureToast } from "@raycast/utils";
+ import { measure, resizeAndMeasure } from "./chrome";
+ import { closeDeviceModeIfNeeded, openDeviceMode } from "./devtools";
+ import { Preset } from "./types";
++import { getBrowser } from "./browser";
++import { mark } from "./trace";
+ 
+ export type ApplyResult =
+   | {
+@@ -16,7 +18,11 @@ export type ApplyResult =
+ export async function applyPreset(p: Preset): Promise<ApplyResult> {
+   if (p.strategy === "info") return { kind: "info" };
+ 
++  mark("browser:start");
++  await getBrowser();
++  mark("browser:end");
+   const m1 = await measure();
++  mark("measure:end");
+ 
+   // At zoom ≠ 100%, CSS px no longer equal points, so the chrome-delta math and
+   // single correction step below would land on the wrong viewport. Measured from
+@@ -40,6 +46,7 @@ export async function applyPreset(p: Preset): Promise<ApplyResult> {
+   const y1 = clampPos(m1.bounds.y1, m1.avail.top, m1.avail.top + m1.avail.h - outerH);
+ 
+   let m2 = await resizeAndMeasure(x1, y1, x1 + outerW, y1 + outerH);
++  mark("resize:end");
+   // Correct for chrome that changes with width (e.g. a sidebar that collapses):
+   // nudge by the remaining error until exact, no progress, or 3 tries.
+   for (let i = 0; i < 3 && !clamped; i++) {
+@@ -49,11 +56,13 @@ export async function applyPreset(p: Preset): Promise<ApplyResult> {
+     const w = Math.min(m2.bounds.x2 - m2.bounds.x1 + dw, m1.avail.w);
+     const h = Math.min(m2.bounds.y2 - m2.bounds.y1 + dh, m1.avail.h);
+     const next = await resizeAndMeasure(x1, y1, x1 + w, y1 + h);
++    mark("correction:end");
+     const progressed = next.inner.w !== m2.inner.w || next.inner.h !== m2.inner.h;
+     m2 = next;
+     if (!progressed) break;
+   }
+ 
++  mark("applied", { achieved: m2.inner, bounds: m2.bounds, clamped });
+   return { kind: "resized", achieved: m2.inner, requested: p.viewport, clamped };
+ }
+ 
+diff --git a/src/trace.ts b/src/trace.ts
+new file mode 100644
+index 0000000..d08929e
+--- /dev/null
++++ b/src/trace.ts
+@@ -0,0 +1,12 @@
++// Benchmark-only: appends timing marks to bench/raw/trace.jsonl (never shipped).
++import { appendFileSync } from "fs";
++const FILE = "/Users/alirezamohammadpoor/Developer/raycast-resize-fast/bench/raw/trace.jsonl";
++const marks: Record<string, unknown>[] = [];
++export const now = () => Date.now();
++marks.push({ name: "module", t: now() });
++export function mark(name: string, extra: Record<string, unknown> = {}) {
++  marks.push({ name, t: now(), ...extra });
++}
++export function flush(extra: Record<string, unknown> = {}) {
++  appendFileSync(FILE, JSON.stringify({ marks: marks.splice(0), ...extra }) + "\n");
++}
