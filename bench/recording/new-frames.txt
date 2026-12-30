@@ -1,7 +1,0 @@
-trigger frame   74  first change +26  final size +26 frames   467 ms  (start vs final difference 100.0)
-trigger frame  151  first change +12  final size +12 frames   233 ms  (start vs final difference 99.9)
-trigger frame  199  first change + 9  final size + 9 frames   167 ms  (start vs final difference 99.9)
-trigger frame  244  first change +11  final size +11 frames   200 ms  (start vs final difference 99.9)
-trigger frame  291  first change +11  final size +11 frames   183 ms  (start vs final difference 99.9)
-trigger frame  339  first change +10  final size +10 frames   183 ms  (start vs final difference 99.9)
-new.mp4: 6 runs, median 11.0 frames, 192 ms, 58 fps
